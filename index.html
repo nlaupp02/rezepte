@@ -282,7 +282,7 @@ body:has(.app.tabs) .toast { bottom: calc(128px + env(safe-area-inset-bottom)); 
 .dz-t { display: block; margin-top: 12px; font-family: var(--serif); font-size: 25px; font-weight: 700; line-height: 1.18; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .dz-card .row-m { margin-top: 6px; gap: 14px; }
 .dz-card .row-m > span { display: inline-flex; align-items: center; gap: 5px; }
-#dz-body { display: grid; gap: 18px; }
+#dz-body { display: grid; gap: 18px; align-content: space-between; }
 .dz-none { padding: 34px 8px; text-align: center; color: var(--muted); }
 .dz-btns { display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; }
 .dz-btns .btn .ic { width: 20px; height: 20px; }
@@ -580,6 +580,7 @@ button.row.pressed::after { content: ""; position: absolute; inset: 0 -16px; bac
 .nutri2 dd { margin: 0; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.2px; }
 .nutri-more { margin: 10px 0 0; padding: 0 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; font-size: 15px; color: var(--muted); }
 .nutri-more span { white-space: nowrap; }
+.nutri-why { overflow-wrap: anywhere; }
 .nutri-more b { color: var(--ink); font-weight: 600; }
 .opt .chev.on { color: var(--accent); width: 20px; height: 20px; stroke-width: 2.6; }
 .muted { color: var(--muted); margin: 0; }
@@ -806,7 +807,8 @@ body.kb .sheet.link .imp-in { max-height: 22vh; }
 .cook-bar .tbtn { grid-column: 3; justify-self: end; }
 .cook-prog { height: 4px; margin: 6px 16px 0; border-radius: 2px; background: var(--ph); overflow: hidden; }
 .cook-prog i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--accent); transition: width .25s; }
-.cook-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 30px 22px 24px; touch-action: pan-y; }
+.cook-body { position: relative; flex: 1; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 30px 22px 24px; touch-action: pan-y; }
+.cook-step.out { position: absolute; pointer-events: none; margin: 0; }
 .cook-h { font-size: 14px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
 .cook-text { margin: 0; font-family: var(--serif); font-size: var(--cs, 28px); line-height: 1.38; overflow-wrap: break-word; }
 .cook-ings { margin-top: 30px; padding: 14px 16px 16px; border-radius: 14px; background: var(--warm); }
@@ -1130,7 +1132,7 @@ const FB_CFG = { apiKey: "AIzaSyCAl772BfKbSvfor7FTTKPNpNBJTuxoN7g", authDomain: 
 const FB_V = "12.19.0";
 const FB_URL = n => `https://www.gstatic.com/firebasejs/${FB_V}/firebase-${n}.js`;
 // Versionsnummer = Nummer von „pages build and deployment“ bei GitHub (Actions). Bei jedem Hochladen um eins erhöhen.
-const APP_VERSION = "105";
+const APP_VERSION = "106";
 const APP_DATE = "04.11.2026";
 // Fotos und Links liest Claude über den eigenen Cloudflare-Worker (hält den API-Schlüssel geheim)
 const WORKER_URL = "https://rezepte-ki.nlaupp02.workers.dev";
@@ -1405,7 +1407,12 @@ function subscribe() {
     state.loaded = true; state.storage = "ok";
     clearTimeout(loadTimer); state.slow = false;
     fixOldNames();
-    onDataChanged();
+    // V106: Hat ein geändertes Rezept ein neues Foto, wird es erst fertig gemacht – sonst ist die Kachel kurz leer
+    const changed = fresh && fresh.size && fresh.size <= 30 ? state.recipes.filter(r => {
+      if (!fresh.has(r.id) || !localCover(r.cover)) return false;
+      const o = prev.get(r.id); return !o || !o.cover || o.cover.dataUrl !== r.cover.dataUrl; // nur wenn das Foto neu ist
+    }) : [];
+    if (changed.length) warmCovers(changed, 300).then(() => { if (uid === myUid) onDataChanged(); }); else onDataChanged();
     qsSave();
     setTimeout(() => whenCalm(prewarmCovers), 500);
     setTimeout(() => whenCalm(() => { try { if (canCopy()) ghostSheet(); } catch (e) { /* egal */ } }), 1500);
@@ -1813,6 +1820,7 @@ const imgPool = new Map(); // fertig geladene Bilder, auch über Seitenwechsel h
 function keepImgs(el) {
   el.querySelectorAll("img[src]").forEach(i => {
     if (!(i.complete && i.naturalWidth)) return;
+    i.__shown = 1; // war schon zu sehen: fertig dekodiert
     const src = i.getAttribute("src"), arr = imgPool.get(src) || [];
     if (!arr.includes(i)) arr.push(i);
     if (arr.length > 4) arr.shift();
@@ -1824,16 +1832,43 @@ function keepImgs(el) {
 // V101: Ein Bild, das in einer beiseitegelegten Liste steckt (gridStash), ist nicht frei – die Liste wird später wieder eingehängt.
 // Sonst holte sich z. B. das Rezept das Bild aus seiner Kachel, und die Kachel war nach „Zurück“ leer.
 const inStash = x => gridStash.some(s => s.node.contains(x));
-function reuseImgs(el, pool) {
+// V106: Auf dem iPhone zeigt ein neu erzeugtes Bild-Element sein Foto erst, wenn es geladen und dekodiert ist – auch wenn dasselbe Foto
+// gerade daneben steht. Deshalb, wo immer es geht, schon gezeigte Bild-Elemente weiterverwenden:
+// – ein Bild, das schon zu sehen war (z. B. eine wieder eingehängte Liste), bleibt wie es ist
+// – Bilder der alten Seite, die beim Gleiten noch zu sehen ist (navHold), werden nicht weggenommen
+// – steal: beim Neuaufbau der Liste auch aus einer beiseitegelegten Liste nehmen (die baut sich dann später neu auf, siehe setGrid)
+let navHold = null;
+function reuseImgs(el, pool, steal) {
   if (!pool.size) return;
   el.querySelectorAll("img[src]").forEach(n => {
+    if (n.__shown) return;
     const arr = pool.get(n.getAttribute("src"));
-    const o = arr && arr.find(x => x !== n && !x.isConnected && !inStash(x));
+    if (!arr) return;
+    const free = x => x !== n && !x.isConnected && !(navHold && navHold.has(x));
+    const o = arr.find(x => free(x) && !inStash(x)) || (steal ? arr.find(free) : null);
     if (!o) return;
-    o.className = n.className; n.replaceWith(o);
+    o.className = n.className; if (n.dataset.ph != null) o.dataset.ph = n.dataset.ph;
+    o.classList.add("in"); // schon geladen: sofort sichtbar (ohne „in“ bliebe es unsichtbar, das Laden ist ja längst vorbei)
+    n.replaceWith(o);
   });
 }
-function setHTMLKeepImgs(el, html) { const old = keepImgs(el); el.innerHTML = html; reuseImgs(el, old); warmImgs(el); }
+function setHTMLKeepImgs(el, html, steal) { const old = keepImgs(el); el.innerHTML = html; reuseImgs(el, old, steal); warmImgs(el); }
+// V106: Fotos vorab fertig machen (laden und dekodieren) und bereitlegen. Ein Rezept, dessen Foto sich ändert (im Hintergrund nachgeholt,
+// auf dem anderen iPhone geändert), zeigt das neue Foto dann sofort statt kurz einer leeren Fläche. Höchstens max ms warten.
+function warmCovers(rs, max) {
+  const ps = [];
+  rs.forEach(r => {
+    if (!r || !localCover(r.cover)) return;
+    const src = coverSrc(r.cover, coverKey(r));
+    if (!src || !localSrc(src) || (imgPool.get(src) || []).some(x => !x.isConnected && !inStash(x))) return;
+    const i = new Image(); i.alt = ""; i.dataset.ph = catIcon(r.category); i.src = src;
+    ps.push((i.decode ? i.decode() : Promise.resolve()).then(() => {
+      i.__shown = 1; i.classList.add("in");
+      const arr = imgPool.get(src) || []; arr.push(i); if (arr.length > 4) arr.shift(); imgPool.set(src, arr);
+    }, () => { /* egal */ }));
+  });
+  return ps.length ? Promise.race([Promise.all(ps), sleep(max || 300)]) : Promise.resolve();
+}
 // V95: Die fertig aufgebaute Liste bleibt liegen, wenn man in einen anderen Reiter oder in ein Rezept wechselt. Kommt man zurück und
 // hat sich nichts geändert, wird sie wieder eingehängt statt neu aufgebaut (bei vielen Rezepten war das der langsamste Schritt).
 // „Nichts geändert“ heißt: Der neue Aufbau ergäbe denselben Text (Fotos ausgenommen, die werden nach und nach umgewandelt)
@@ -1855,7 +1890,7 @@ function setGrid(grid, html) {
     old.querySelectorAll(".pressed").forEach(e => e.classList.remove("pressed")); // der Tipp, mit dem man weggegangen ist
     grid.replaceChildren(...old.childNodes);
     warmImgs(grid);
-  } else setHTMLKeepImgs(grid, html);
+  } else setHTMLKeepImgs(grid, html, true);
   grid.__key = key;
 }
 // Fotos vom Gerät (fast alle) stehen sofort da: kein Einblenden, kein spätes Laden beim Scrollen.
@@ -1866,7 +1901,9 @@ const localSrc = s => /^(blob|data):/.test(s || "");
 // Beim Zeichnen einer langen Liste werden nur die ersten Fotos gleich umgewandelt; die weiter unten erst, wenn sie
 // in die Nähe kommen (und sonst in ruhigen Momenten). So steht die Liste beim Start schneller da.
 let cvBudget = Infinity;
-const coverKey = r => r.id + ":" + (r.updatedAt || 0);
+// V106: nur Rezept und Foto selbst (blobKey hängt Länge und Ende der Bilddaten an). Vorher auch der Zeitpunkt der letzten Änderung:
+// Nach jedem Speichern (z. B. nur Text geändert) gab es eine neue Bildadresse und damit ein frisch zu ladendes, kurz leeres Bild.
+const coverKey = r => r.id;
 const localCover = c => !!(c && !(typeof c.url === "string" && /^https:\/\//.test(c.url)) && typeof c.dataUrl === "string" && c.dataUrl.startsWith("data:image/"));
 function coverHtml(r) {
   const ic = catIcon(r.category);
@@ -1894,7 +1931,18 @@ function prewarmCovers() {
   const todo = state.recipes.filter(r => localCover(r.cover) && !blobHas(r.cover.dataUrl, coverKey(r)));
   todo.slice(0, 6).forEach(r => coverSrc(r.cover, coverKey(r)));
   if (todo.length > 6) setTimeout(() => whenCalm(prewarmCovers, 300), 40);
+  else setTimeout(() => whenCalm(prewarmAlbums, 300), 200);
 }
+// V106: Die Bilder auf den Karten der Sammlungen vorab fertig machen: Beim ersten Wechsel in „Sammlungen“ blitzten sie sonst leer auf
+// Werden die vorbereiteten Bilder unterwegs gebraucht (z. B. beim Neuaufbau der Liste), kommen in einem ruhigen Moment neue dazu.
+let albumT = 0;
+function prewarmAlbums() {
+  if (!state.loaded || !uid) return;
+  const rs = [];
+  allSets().forEach(([name]) => sorted(state.recipes.filter(r => setsOf(r).includes(name) && r.cover && (r.cover.url || r.cover.dataUrl))).slice(0, 4).forEach(r => rs.push(r)));
+  warmCovers(rs.slice(0, 40), 2000);
+}
+function albumsLater() { clearTimeout(albumT); albumT = setTimeout(() => whenCalm(prewarmAlbums, 400), 800); }
 // Fotos im sichtbaren Teil fertig? (höchstens max ms warten)
 function coversReady(max) {
   const imgs = [...app.querySelectorAll("img[data-ph]")].filter(i => { const b = i.getBoundingClientRect(); return b.width > 0 && b.bottom > 0 && b.top < innerHeight; });
@@ -2359,6 +2407,7 @@ async function coverFixApply(r, sig, cover, e, myUid, myCol) {
     if (uid !== myUid || col !== myCol || !now || cfSig(now) !== sig || (state.edit && state.edit.id === r.id)) return false; // inzwischen geändert
     await withRetry(() => col.doc(r.id).update({ cover }));
     patchLocal(r.id, { cover });
+    try { await warmCovers([state.recipes.find(x => x.id === r.id)], 300); } catch (x) { /* egal */ } // V106: neues Foto ohne leeres Aufblitzen
     const ns = r.id + ":" + cover.dataUrl.length;
     playMark(ns); playMark(ns + ":c");
     o2[ns] = e; // das neue Bild zählt als nachgesehen
@@ -3082,6 +3131,9 @@ const PRESSABLE = "button.row, .opt, .cell, .album, .add-tile, .tile, .shop-row,
 let pressEl = null, pressT = 0, pressX = 0, pressY = 0;
 function clearPress() { clearTimeout(pressT); if (pressEl) pressEl.classList.remove("pressed"); pressEl = null; }
 document.addEventListener("pointerdown", e => {
+  // V106: Rezept gleich offen: sein Foto schon jetzt fertig machen (bis zum Loslassen vergeht genug Zeit)
+  const op = e.target.closest && e.target.closest('[data-action="open-recipe"]');
+  if (op) { const r = state.recipes.find(x => x.id === op.dataset.id); if (r) warmCovers([r]); }
   const el = e.target.closest && e.target.closest(PRESSABLE);
   clearPress();
   if (!el || el.disabled) return;
@@ -3353,6 +3405,10 @@ function pageCopy() {
   const root = g.attachShadow({ mode: "closed" });
   root.adoptedStyleSheets = [ghostSheet()];
   const c = app.cloneNode(true); // schneller als über innerHTML (kein Text dazwischen)
+  // V106: Paare (echtes Bild, Kopie) merken – die Kopie zeigt auf dem iPhone ihr Foto erst nach dem Laden (die Seite blitzte beim Gleiten leer auf)
+  const orig = app.querySelectorAll("img"), cp = c.querySelectorAll("img"), pairs = [];
+  if (orig.length === cp.length) orig.forEach((o, i) => { if (o.complete && o.naturalWidth) pairs.push([o, cp[i]]); });
+  g.__pairs = pairs; g.__root = root;
   try { trimCopy(c); } catch (e) { /* dann eben alles */ }
   // V86: Die Namen (id) der Teile bleiben im Abbild: Es liegt in einem eigenen, abgeschlossenen Baum, dort stören sie niemanden.
   // Ohne sie griffen Regeln wie „#grid > .tiles“ nicht, und die Liste sprang zu Beginn des Gleitens 8 Punkte nach unten.
@@ -3361,12 +3417,39 @@ function pageCopy() {
   root.appendChild(c);
   return g;
 }
+// V106: Die echten Bilder ins Abbild, an ihre alte Stelle (z. B. in die beiseitegelegte Liste) kommt solange die Kopie. Am Ende zurück.
+function ghostSwap(g) {
+  const sw = [];
+  (g.__pairs || []).forEach(([o, c]) => {
+    if (o.isConnected || !g.__root.contains(c)) return; // die neue Seite zeigt es schon / weggekürzt (nicht im Bild)
+    const mark = document.createComment(""), par = o.parentNode;
+    if (par) par.replaceChild(mark, o);
+    c.replaceWith(o);
+    if (par) mark.replaceWith(c);
+    sw.push([o, c]);
+  });
+  return sw;
+}
+function ghostRestore(sw) {
+  sw.forEach(([o, c]) => { if (c.parentNode) c.replaceWith(o); else o.remove(); });
+}
+// Fotos der neuen Seite, die gleich ins Bild kommen und noch nie zu sehen waren: fertig machen, bevor sich etwas bewegt
+function freshImgs() {
+  return [...app.querySelectorAll("img[src]")].filter(i => {
+    if (i.__shown) return false;
+    const r = i.getBoundingClientRect();
+    return r.width > 0 && r.bottom > 0 && r.top < innerHeight;
+  });
+}
 function navAnim(kind, draw) {
   if (navStop) navStop();
   if (!kind || noMotion() || !app.firstElementChild || !canCopy()) { draw(); return; }
   let ghost;
   try { ghost = pageCopy(); } catch (e) { draw(); return; }
-  draw();
+  navHold = new Set((ghost.__pairs || []).map(p => p[0]));
+  try { draw(); } finally { navHold = null; }
+  let swaps = [];
+  try { swaps = ghostSwap(ghost); } catch (e) { /* dann eben die Kopien */ }
   if (state.view === "list" || state.view === "detail") pinHead();
   const shade = document.createElement("div"); shade.className = "nav-shade";
   // V79: Leiste unten und „Neues Rezept“ der neuen Seite gleiten mit (statt erst am Ende aufzutauchen).
@@ -3389,10 +3472,20 @@ function navAnim(kind, draw) {
   else an.push(ghost.animate([T("none"), T("translateX(100%)")], o), app.animate(inK, o), shade.animate([{ opacity: .1 }, { opacity: 0 }], o));
   if (fix) an.push(fix.animate(inK, o));
   let over = false;
-  const end = () => { if (over) return; over = true; navStop = null; ghost.remove(); shade.remove(); if (fix) fix.remove(); document.body.classList.remove("nav-anim", "nav-" + kind); };
+  const end = () => { if (over) return; over = true; navStop = null; try { ghostRestore(swaps); } catch (e) { /* egal */ } ghost.remove(); shade.remove(); if (fix) fix.remove(); document.body.classList.remove("nav-anim", "nav-" + kind); };
   navStop = () => { an.forEach(a => { try { a.finish(); } catch (e) { /* egal */ } }); end(); };
   Promise.all(an.map(a => a.finished)).then(end, end);
-  setTimeout(end, D + 400); // falls eine Animation hängen bleibt
+  // V106: Neue Fotos im Bild erst fertig machen (sonst gleitet z. B. das Rezept mit leerer Fläche herein). Solange steht alles still.
+  let hold = 0;
+  try {
+    const fresh = freshImgs();
+    if (fresh.length && fresh.every(i => i.decode)) {
+      hold = 160; an.forEach(a => a.pause());
+      Promise.race([Promise.all(fresh.map(i => i.decode().then(() => { i.__shown = 1; }, () => {}))), sleep(hold)])
+        .then(() => { if (!over) an.forEach(a => { try { a.play(); } catch (e) { /* egal */ } }); });
+    }
+  } catch (e) { an.forEach(a => { try { a.play(); } catch (x) { /* egal */ } }); }
+  setTimeout(end, D + 400 + hold); // falls eine Animation hängen bleibt
 }
 
 /* ---------- V81: Würfel ----------
@@ -3431,6 +3524,11 @@ function diceChips() {
 function openDice() {
   const set = curSet();
   dice = { p: set != null ? "set:" + set : state.tab === "rez" && (state.filter === "fav" || state.filter.startsWith("cat:")) ? state.filter : "all", id: null, recent: dice ? dice.recent : [], busy: false };
+  // V106: das erste Foto vorab fertig machen (höchstens 0,12 s), sonst gleitet das Fenster mit leerer Bildfläche herauf
+  const first = dicePick(), my = dice;
+  warmCovers(first ? [first] : [], 120).then(() => { if (dice === my) diceOpen(first); });
+}
+function diceOpen(first) {
   layer.innerHTML = `<div class="scrim" data-action="close-layer"></div>
     <div class="sheet dice" role="dialog" aria-modal="true" aria-labelledby="dz-h">
       <div class="grip"></div>
@@ -3440,7 +3538,9 @@ function openDice() {
     </div>`;
   layer.classList.add("open");
   const on = layer.querySelector("#dz-chips .chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
-  diceShow(dicePick(), false);
+  diceShow(first, false);
+  // V106: andere Fotos des gewählten Bereichs schon vorbereiten – dann blitzt beim „Nochmal“ nichts leer auf
+  setTimeout(() => { if (dice) warmCovers(dicePool(dice.p).filter(x => x.id !== dice.id).sort(() => Math.random() - .5).slice(0, 12), 2000); }, 450);
 }
 function diceShow(r, anim) {
   const body = layer.querySelector("#dz-body"); if (!body || !dice) return;
@@ -3452,9 +3552,21 @@ function diceShow(r, anim) {
   }
   dice.id = r.id; dice.recent.push(r.id); if (dice.recent.length > 20) dice.recent.shift();
   // Das Bild ist nur zum Anschauen: geöffnet wird mit „Das koch ich“ (V82), sonst geht es beim Wegwischen leicht aus Versehen auf
-  body.innerHTML = `<div class="dz-card${anim ? " land" : ""}" id="dz-card">${diceCard(r)}</div>
+  setHTMLKeepImgs(body, `<div class="dz-card${anim ? " land" : ""}" id="dz-card">${diceCard(r)}</div>
     <div class="dz-btns"><button class="btn" data-action="dice-again"${n < 2 ? " disabled" : ""}>${icon("dice")}${n < 2 ? "Nur 1 Rezept" : "Nochmal"}</button>
-      <button class="btn primary" data-action="dice-open" data-id="${esc(r.id)}">Das koch ich</button></div>`;
+      <button class="btn primary" data-action="dice-open" data-id="${esc(r.id)}">Das koch ich</button></div>`);
+  diceHold();
+}
+// V106: Das Fenster hält Platz für einen zweizeiligen Namen bereit und wird beim Würfeln nie kleiner. Vorher sprang es bei jedem
+// Bild auf und ab, je nachdem ob der Name eine oder zwei Zeilen hatte. Der freie Platz steht über den Knöpfen.
+function diceHold() {
+  const b = layer.querySelector("#dz-body"), t = b && b.querySelector(".dz-t");
+  if (!b || !dice) return;
+  b.style.minHeight = "";
+  let h = b.offsetHeight;
+  if (t) { const lh = parseFloat(getComputedStyle(t).lineHeight) || 30; if (t.offsetHeight < lh * 1.5) h += Math.round(lh); }
+  dice.h = Math.max(dice.h || 0, h);
+  b.style.minHeight = dice.h + "px";
 }
 // Nochmal: kurz ein paar andere Rezepte durchblättern (wie ein rollender Würfel), dann landen
 function diceRoll() {
@@ -3466,14 +3578,14 @@ function diceRoll() {
   dice.busy = true;
   const others = pool.filter(x => x.id !== r.id && x.id !== dice.id).sort(() => Math.random() - .5).slice(0, 4);
   const steps = [55, 70, 90, 120].slice(0, others.length);
-  card.classList.add("spin");
   let i = 0;
   const next = () => {
-    if (!dice || !layer.querySelector("#dz-card")) return;
-    if (i < steps.length) { card.innerHTML = diceCard(others[i]); setTimeout(next, steps[i++]); return; }
+    if (!dice || !layer.querySelector("#dz-card")) { if (dice) dice.busy = false; return; }
+    if (i < steps.length) { setHTMLKeepImgs(card, diceCard(others[i])); diceHold(); setTimeout(next, steps[i++]); return; }
     dice.busy = false; diceShow(r, true); tick();
   };
-  next();
+  // V106: erst die Fotos fertig machen (höchstens 0,15 s), sonst blitzt beim Durchblättern jedes Bild kurz leer auf
+  warmCovers([...others, r], 150).then(() => { if (!dice || !layer.querySelector("#dz-card")) { if (dice) dice.busy = false; return; } card.classList.add("spin"); next(); });
 }
 
 /* Sammlung öffnen und wieder verlassen (wie eine eigene Seite) */
@@ -4294,6 +4406,7 @@ function tile(r) {
 }
 function renderListBody() {
   renderListBody0();
+  if (state.tab !== "sam" || curSet() != null) albumsLater();
   const ch = $("#chips");
   app.classList.toggle("pin-c", !!ch && ch.innerHTML !== "" && app.classList.contains("pin-h"));
   headLine();
@@ -4829,13 +4942,28 @@ function drawCook(dir) {
   $("#ck-prog").style.width = ((cook.k + 1) / cook.steps.length * 100) + "%";
   $("#ck-prev").disabled = cook.k === 0;
   $("#ck-next").textContent = last ? "Fertig" : "Weiter";
+  // V106: Wie Seiten umblättern: Der bisherige Schritt gleitet ganz hinaus, der neue direkt daneben herein (nichts liegt übereinander).
+  // Vorher verschwand der alte Schritt sofort und der neue blendete ein – dazwischen war ein Bild lang alles leer.
+  body.querySelectorAll(".cook-step.out").forEach(e => e.remove());
+  const prev = dir && !noMotion() ? body.querySelector(".cook-step") : null;
+  let pr = null;
+  if (prev && prev.animate) { const a = prev.getBoundingClientRect(), b = body.getBoundingClientRect(); pr = { l: a.left - b.left, t: a.top - b.top, w: a.width }; }
   body.innerHTML = `<div class="cook-step">${st.head ? `<div class="cook-h">${esc(st.head)}</div>` : ""}
       <p class="cook-text">${esc(st.text)}</p>
       ${ings.length ? `<div class="cook-ings"><div class="cook-ih">Dafür brauchst du</div><ul>${ings.join("")}</ul></div>` : ""}</div>`;
   body.scrollTop = 0;
   const el = body.firstElementChild;
   fitCook(body, el);
-  if (dir && el.animate && !noMotion()) el.animate([{ transform: `translateX(${dir * 28}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  if (dir && el.animate && !noMotion()) {
+    const W = body.clientWidth, o = { duration: 300, easing: "cubic-bezier(.32, .72, 0, 1)" };
+    if (pr) {
+      prev.classList.add("out"); prev.style.left = pr.l + "px"; prev.style.top = pr.t + "px"; prev.style.width = pr.w + "px";
+      body.appendChild(prev);
+      prev.animate([{ transform: "none" }, { transform: `translateX(${-dir * W}px)` }], Object.assign({ fill: "forwards" }, o))
+        .finished.then(() => prev.remove(), () => prev.remove());
+      el.animate([{ transform: `translateX(${dir * W}px)` }, { transform: "none" }], o);
+    } else el.animate([{ transform: `translateX(${dir * 28}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  }
 }
 // V86: Kurzer Schritt, große Schrift – so groß, wie alles (Text und Zutaten) ohne Rollen auf die Seite passt. Lange Schritte bleiben wie bisher.
 function fitCook(body, el) {
@@ -5028,7 +5156,7 @@ function nutritionHtml(r) {
     if (!(r.ingredients || []).length) return "";
     const pending = busy || nutriQueue.includes(r.id) || !nutriTried.has(r.id); // noch nicht versucht oder wartet: Ladehinweis statt Fehler
     return `<section class="sec"><h2>Nährwerte</h2><p class="note">${pending ? `<span class="spinner" style="display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px;margin-right:6px"></span>Werden aus den Zutaten geschätzt …`
-      : `Ließen sich gerade nicht schätzen. <button class="btn small quiet" data-action="nutri" style="margin-left:-8px">Nochmal</button>`}</p></section>`;
+      : `${nutriWhy(r.id)} <button class="btn small quiet" data-action="nutri" style="margin-left:-8px">Nochmal</button>`}</p></section>`;
   }
   const g = x => String(x).replace(".", ",");
   // Kalorien groß, ein Balken mit den Anteilen (Eiweiß und Kohlenhydrate 4 kcal/g, Fett 9 kcal/g), darunter die drei Werte
@@ -5046,14 +5174,58 @@ function nutritionHtml(r) {
 }
 // Woran die Nährwerte hängen: ändert sich das während des Schätzens (Zutaten korrigiert), gilt das Ergebnis nicht mehr
 const nutriSig = r => JSON.stringify([r.ingredients || [], Number(r.servings) || null]);
+// Warum das Schätzen zuletzt nicht geklappt hat (je Rezept) – steht unter „Nährwerte“ statt eines allgemeinen Satzes
+const nutriErr = new Map();
+function nutriWhy(id) {
+  const e = nutriErr.get(id), c = e && e.code;
+  const t = {
+    no_credit: "Claude-Guthaben ist aufgebraucht.",
+    rate_limited: "Claude ist gerade ausgelastet.",
+    offline: "Keine Internetverbindung.",
+    server_unreachable: "Der Server antwortet gerade nicht.",
+    timeout: "Das Schätzen hat zu lange gedauert.",
+    not_allowed: "Dieses Konto ist nicht freigeschaltet.",
+    not_verified: "Die E-Mail-Adresse ist noch nicht bestätigt.",
+    auth_worker: "Die Anmeldung beim Server hat nicht geklappt.",
+    no_key: "Der Claude-Schlüssel fehlt.",
+    upstream_auth: "Der Claude-Schlüssel wird abgelehnt.",
+    invalid_json: "Die Antwort kam unvollständig an.",
+    empty_completion: "Es kam keine Antwort.",
+    too_long: "Die Antwort war zu lang.",
+    no_values: "In der Antwort standen keine Werte.",
+    permission: "Die Werte ließen sich nicht speichern.",
+    unavailable: "Die Werte ließen sich nicht speichern.",
+    too_big: "Die Werte ließen sich nicht speichern.",
+    not_found: "Die Werte ließen sich nicht speichern.",
+    quota_exceeded: "Das Tageslimit zum Speichern ist erreicht."
+  }[c];
+  if (t) return t;
+  const d = e ? String(e.message || c || "").replace(/\s+/g, " ").trim().slice(0, 140) : "";
+  return "Ließen sich gerade nicht schätzen." + (d ? ` <span class="nutri-why">(Fehler: ${esc(d)})</span>` : "");
+}
+// Vorübergehendes versucht die App von selbst nochmal, bevor „hat nicht geklappt“ dasteht (höchstens zwei Wiederholungen, mit Pause):
+// Claude ausgelastet, Server kurz nicht erreichbar (z. B. App kurz verlassen), Antwort unvollständig oder ohne Werte.
+const NUTRI_AGAIN = { rate_limited: [20000, 45000], server_unreachable: [8000, 20000], timeout: [3000], invalid_json: [1500], empty_completion: [1500], no_values: [1500] };
 async function storeNutrition(r) {
   const myUid = uid, sig = nutriSig(r);
-  state.nutriBusy = r.id; nutriTried.add(r.id);
+  state.nutriBusy = r.id; nutriTried.add(r.id); nutriErr.delete(r.id);
   if (state.view === "detail" && state.currentId === r.id) renderDetail();
   let ok = false;
   try {
-    const n = await estimateNutrition(r);
-    if (!n) throw { code: "no_recipe", message: "" };
+    let n = null;
+    for (let i = 0; ; i++) {
+      try { n = await estimateNutrition(r); if (!n) throw { code: "no_values", message: "" }; break; }
+      catch (e) {
+        const wait = (NUTRI_AGAIN[e && e.code] || [])[i];
+        if (wait == null) throw e;
+        console.warn("Nährwerte, gleich nochmal", e);
+        await sleep(wait);
+        const cur = state.recipes.find(x => x.id === r.id);
+        if (uid !== myUid || !cur) return true;
+        if (nutriSig(cur) !== sig) { nutriTried.delete(r.id); return true; }
+        if (nutriComplete(cleanNutrition(cur.nutrition))) return true; // inzwischen von einem anderen Gerät ergänzt
+      }
+    }
     const now = state.recipes.find(x => x.id === r.id);
     if (uid !== myUid || !now) return true;
     if (nutriSig(now) !== sig) { nutriTried.delete(r.id); return true; } // inzwischen geändert: verwerfen, wird neu geschätzt
@@ -5064,7 +5236,10 @@ async function storeNutrition(r) {
     const merged = cleanNutrition(Object.assign({}, n, keep)) || n;
     await withRetry(() => col.doc(r.id).update({ nutrition: merged }));
     patchLocal(r.id, { nutrition: merged }); ok = true;
-  } catch (e) { console.warn("Nährwerte", e); }
+  } catch (e) {
+    console.warn("Nährwerte", e);
+    nutriErr.set(r.id, e && typeof e === "object" ? { code: String(e.code || ""), message: String(e.message || "") } : { code: "", message: String(e || "") });
+  }
   finally { state.nutriBusy = null; if (state.view === "detail" && state.currentId === r.id) renderDetail(); }
   return ok;
 }
@@ -5086,8 +5261,10 @@ async function pumpNutrition() {
       const id = nutriQueue[0];
       const r = state.recipes.find(x => x.id === id);
       let ok = true;
-      if (r && col && sample && (r.ingredients || []).length && !nutriComplete(cleanNutrition(r.nutrition))) ok = await storeNutrition(r);
+      // Erst aus der Warteliste nehmen, dann schätzen („wird geschätzt“ zeigt solange nutriBusy). Sonst stand das Rezept beim letzten
+      // Zeichnen noch in der Liste, und nach einem Fehler drehte sich der Ladekreis weiter, bis irgendetwas anderes neu zeichnete.
       nutriQueue.shift();
+      if (r && col && sample && (r.ingredients || []).length && !nutriComplete(cleanNutrition(r.nutrition))) ok = await storeNutrition(r);
       // Hat nicht geklappt: ist das Rezept gerade offen, steht dort „Nochmal“; sonst beim nächsten Öffnen von selbst nochmal
       if (!ok && !(state.view === "detail" && state.currentId === id)) nutriTried.delete(id);
     }
@@ -5261,20 +5438,20 @@ function openEditor(opts) {
 function hasEditCover(ed) { return !!ed.coverBlob || (!ed.removeCover && !!(ed.data.cover && (ed.data.cover.url || ed.data.cover.dataUrl))); }
 function editCoverHtml(ed) {
   if (ed.coverBlob && ed.coverUrl) return `<img src="${esc(ed.coverUrl)}" alt="Titelbild">`;
-  const cs = !ed.removeCover && coverSrc(ed.data.cover, (ed.id || "neu") + ":cover");
-  if (cs) return `<img src="${esc(cs)}" alt="Titelbild" data-ph="">`;
+  const cs = !ed.removeCover && coverSrc(ed.data.cover, ed.id || "neu"); // V106: gleiche Bildadresse wie im Rezept – das Foto ist dann schon fertig
+  if (cs) return `<img src="${esc(cs)}" alt="Titelbild" data-ph=""${localSrc(cs) ? ' class="in"' : ""}>`;
   return placeholder("image");
 }
 function renderCoverSec() {
   const ed = state.edit, el = $("#cover-sec");
   if (!ed || !el) return;
   const has = hasEditCover(ed);
-  el.innerHTML = `
+  setHTMLKeepImgs(el, `
     <div class="cover-prev">${editCoverHtml(ed)}</div>
     <div class="cover-actions">
       <label class="btn small quiet" for="cover-file">${icon("image")}${has ? "Foto ändern" : "Foto vom Gericht hinzufügen"}</label>
       ${has ? `<button class="btn small quiet" data-action="remove-cover">Foto entfernen</button>` : ""}
-    </div>`;
+    </div>`);
 }
 function fieldHtml(k, label, type, opts = {}) {
   const v = state.edit.data[k];
@@ -5288,6 +5465,7 @@ function fieldHtml(k, label, type, opts = {}) {
 function renderEdit() {
   const ed = state.edit;
   if (!ed) { go("list"); return; }
+  keepImgs(app); // V106: das Foto aus dem Rezept steht gleich im Bearbeiten (renderCoverSec nimmt es)
   app.innerHTML = `
     <div class="topbar">
       <button class="tbtn" data-action="back">Abbrechen</button>
