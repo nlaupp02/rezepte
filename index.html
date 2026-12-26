@@ -645,6 +645,21 @@ button.row.pressed::after { content: ""; position: absolute; inset: 0 -16px; bac
 .login-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin: -6px -12px 0; }
 .login-links .btn { padding: 8px 12px; font-size: 15px; min-height: 44px; }
 .rc-note { font-size: 13px; color: var(--muted); margin: 8px 0 0; text-align: center; }
+/* Anmeldeseite: gleiche Abstände und Größen wie bei Gym (Rand 24, Knöpfe 48 hoch, Felder 50 hoch), damit beide Apps gleich aufgebaut sind.
+   Farben, Schrift und Ecken bleiben eigen. Symbol und Name oben bleiben, wo sie sind (gleicher Start wie bei Gym). */
+.login { padding-left: 8px; padding-right: 8px; }
+.login .lead { margin-top: -1.7px; font-size: 16px; line-height: 24px; } /* eine Spur kleiner (wie bei Gym): passt so einzeilig zwischen die Ränder */
+.login .install { margin-bottom: -2px; }
+.install .btn.small { min-height: 38px; padding: 0 12px; }
+.login .btn.block { min-height: 48px; padding-top: 0; padding-bottom: 0; }
+.login .gbtn { margin-top: 4px; }
+.login .note { font-size: 13.5px; line-height: 1.35; } /* Hinweis unter dem Google-Knopf (nur in der installierten App): bleibt so einzeilig */
+.login .stack { gap: 16px; margin-top: 7px; }
+.login .field { gap: 8px; }
+.login .field input { height: 50px; }
+.login #lg-msg:empty + .btn { margin-top: -16px; } /* leere Meldung: kein doppelter Abstand vor dem Knopf */
+.login .login-links { margin-top: -8.5px; }
+.login .rc-note { margin-top: 5.5px; }
 
 .toast {
   position: fixed; left: 0; right: 0; margin: 0 auto; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateY(12px); width: max-content;
@@ -1129,7 +1144,7 @@ const FB_CFG = { apiKey: "AIzaSyCAl772BfKbSvfor7FTTKPNpNBJTuxoN7g", authDomain: 
 const FB_V = "12.19.0";
 const FB_URL = n => `https://www.gstatic.com/firebasejs/${FB_V}/firebase-${n}.js`;
 // Versionsnummer = Nummer von „pages build and deployment“ bei GitHub (Actions). Bei jedem Hochladen um eins erhöhen.
-const APP_VERSION = "107";
+const APP_VERSION = "108";
 const APP_DATE = "04.11.2026";
 // Fotos und Links liest Claude über den eigenen Cloudflare-Worker (hält den API-Schlüssel geheim)
 const WORKER_URL = "https://rezepte-ki.nlaupp02.workers.dev";
