@@ -100,11 +100,8 @@ img[data-ph]:not(.in) { opacity: 0; }
 .head-btns { display: flex; gap: 2px; }
 .brand { font-family: var(--serif); font-size: 34px; line-height: 1.15; font-weight: 700; margin: 0; }
 /* Fester weißer Streifen unter der Uhr: iOS zeichnet dort sonst die Inhalte weich (unscharf) */
-.install { display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 14px; border-radius: 14px; background: var(--accent-soft); margin: 0 0 12px; }
-.install > div { flex: 1; min-width: 0; }
-.install b { display: block; font-size: 16px; line-height: 1.3; }
-.install .d { display: block; font-size: 14px; color: var(--muted); line-height: 1.3; }
-.install .ic-main { width: 28px; height: 28px; color: var(--accent); }
+.install { display: flex; align-items: center; gap: 6px; padding: 8px 4px 8px 14px; border-radius: 14px; background: var(--accent-soft); margin: 0 0 12px; }
+.install b { flex: 1; min-width: 0; font-size: 16px; line-height: 1.3; }
 .install .x { width: 36px; height: 36px; color: var(--muted); }
 .install .x .ic { width: 18px; height: 18px; }
 .inst-steps { list-style: none; counter-reset: s; margin: 0; padding: 0; background: var(--bg); border-radius: 12px; }
@@ -1132,7 +1129,7 @@ const FB_CFG = { apiKey: "AIzaSyCAl772BfKbSvfor7FTTKPNpNBJTuxoN7g", authDomain: 
 const FB_V = "12.19.0";
 const FB_URL = n => `https://www.gstatic.com/firebasejs/${FB_V}/firebase-${n}.js`;
 // Versionsnummer = Nummer von „pages build and deployment“ bei GitHub (Actions). Bei jedem Hochladen um eins erhöhen.
-const APP_VERSION = "106";
+const APP_VERSION = "107";
 const APP_DATE = "04.11.2026";
 // Fotos und Links liest Claude über den eigenen Cloudflare-Worker (hält den API-Schlüssel geheim)
 const WORKER_URL = "https://rezepte-ki.nlaupp02.workers.dev";
@@ -1144,13 +1141,16 @@ const installHidden = () => { try { return localStorage.getItem("rezepte-install
 const showInstall = () => isIOS() && !isStandalone() && !installHidden() && !state.installClosed;
 function installBanner() {
   if (!showInstall()) return "";
-  return `<div class="install">${icon("addsq", "ic-main")}<div><b>Als App aufs iPhone holen</b><span class="d">Dann startet Rezepte wie eine echte App.</span></div>
+  return `<div class="install"><b>Als App installieren</b>
     <button class="btn small primary" data-action="install">So geht's</button>
     <button class="icon-btn x" data-action="install-close" aria-label="Hinweis schließen">${icon("x")}</button></div>`;
 }
 function openInstall() {
   const k = t => `<span class="key">${t}</span>`;
   const kb = (ic, t) => `<span class="nw">${k(icon(ic))} <b>${t}</b></span>`; // Symbol und Wort bleiben in einer Zeile
+  // Ab Safari 26 steckt „Teilen“ auf dem iPhone im Menü neben der Adresse (27: drei Striche, 26: drei Punkte). Safari nennt seine Nummer als „Version/NN“.
+  // Auf dem iPad steht „Teilen“ weiter in der Leiste, dort bleibt der bisherige Text.
+  const sv = /iPhone/.test(navigator.userAgent) ? Number((/Version\/(\d+)/.exec(navigator.userAgent) || [])[1]) || 0 : 0;
   layer.innerHTML = `<div class="scrim" data-action="close-layer"></div>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="in-t">
       <div class="grip"></div>
@@ -1158,7 +1158,9 @@ function openInstall() {
       <ol class="inst-steps">
         ${/CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)
           ? `<li>Oben rechts in der Adresszeile auf ${kb("share", "Teilen")} tippen.<small>Nicht zu sehen? Erst ganz oben auf die Adresse tippen, dann auf Teilen.</small></li>`
-          : `<li>Unten in Safari auf ${kb("share", "Teilen")} tippen.<small>Nicht zu sehen? Erst auf ${k(icon("menu"))} tippen, dann auf Teilen.</small></li>`}
+          : sv >= 26
+            ? `<li>Unten auf ${k(icon(sv >= 27 ? "menu" : "dots"))} tippen, dann auf ${kb("share", "Teilen")}.<small>Ist ${k(icon("share"))} schon unten zu sehen? Dann gleich darauf tippen.</small></li>`
+            : `<li>Unten in Safari auf ${kb("share", "Teilen")} tippen.<small>Nicht zu sehen? Erst auf ${k(icon("menu"))} tippen, dann auf Teilen.</small></li>`}
         <li>Nach unten wischen oder auf ${kb("more", "Mehr anzeigen")} tippen.</li>
         <li>${kb("addsq", "Zum Home-Bildschirm")} tippen.</li>
         <li>Oben rechts auf <b>Hinzufügen</b> tippen.</li>
