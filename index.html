@@ -1144,7 +1144,7 @@ const FB_CFG = { apiKey: "AIzaSyCAl772BfKbSvfor7FTTKPNpNBJTuxoN7g", authDomain: 
 const FB_V = "12.19.0";
 const FB_URL = n => `https://www.gstatic.com/firebasejs/${FB_V}/firebase-${n}.js`;
 // Versionsnummer = Nummer von „pages build and deployment“ bei GitHub (Actions). Bei jedem Hochladen um eins erhöhen.
-const APP_VERSION = "108";
+const APP_VERSION = "109";
 const APP_DATE = "04.11.2026";
 // Fotos und Links liest Claude über den eigenen Cloudflare-Worker (hält den API-Schlüssel geheim)
 const WORKER_URL = "https://rezepte-ki.nlaupp02.workers.dev";
@@ -4246,6 +4246,7 @@ const rowRecipe = () => state.recipes.find(r => r.id === rowMenuId) || null;
 function openRowMenu(id) {
   const r = state.recipes.find(x => x.id === id); if (!r) return;
   rowMenuId = id;
+  const set = curSet(), inSet = set != null && setsOf(r).includes(set); // V109: in einer Sammlung geöffnet → dort direkt herausnehmen
   layer.innerHTML = `<div class="scrim" data-action="close-layer"></div>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rm-t">
       <div class="grip"></div>
@@ -4253,6 +4254,7 @@ function openRowMenu(id) {
       <div class="options">
         ${SHOP_ON ? `<button class="opt" data-action="row-shop">${icon("cart")}<span>Zur Einkaufsliste hinzufügen</span></button>` : ""}
         <button class="opt" data-action="row-sets">${icon("folder")}<span>Zur Sammlung hinzufügen</span></button>
+        ${inSet ? `<button class="opt" data-action="row-unset">${icon("x")}<span>Aus „${esc(set)}“ entfernen</span></button>` : ""}
         <button class="opt" data-action="row-print">${icon("print")}<span>Rezept drucken</span></button>
         <button class="opt danger" data-action="row-delete">${icon("trash")}<span>Rezept löschen</span></button>
       </div>
@@ -6382,6 +6384,14 @@ const actions = {
   "row-menu": el => openRowMenu(el.dataset.id),
   "row-shop": () => { const r = rowRecipe(); closeLayer(); shopAddRecipe(r, 1); },
   "row-sets": () => { const r = rowRecipe(); if (!r) return; state.currentId = r.id; openSetsFor(r); },
+  "row-unset": async () => {
+    const r = rowRecipe(), set = curSet(); if (!r || set == null || !col) return;
+    closeLayer();
+    const old = setsOf(r); if (!old.includes(set)) return;
+    if (inSetCount(set) === 1) rememberSet(set); // letztes Rezept herausgenommen: die Sammlung bleibt, leer
+    if (await writeSets([{ id: r.id, sets: old.filter(x => x !== set) }]))
+      toastUndo(`aus „${set}“ entfernt`, () => { const now = state.recipes.find(x => x.id === r.id); if (now && !setsOf(now).includes(set)) writeSets([{ id: r.id, sets: [...setsOf(now), set].slice(0, 20) }]); }, r.title || "Rezept");
+  },
   "row-print": () => { const r = rowRecipe(); closeLayer(); printRecipe(r); },
   "row-delete": () => { const r = rowRecipe(); closeLayer(); removeRecipe(r, false); },
   "shop-add": () => { const r = current(); if (r) shopAddRecipe(r, factorOf(r)); },
